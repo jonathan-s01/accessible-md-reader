@@ -1,0 +1,254 @@
+/*
+ * accessible-grid.css
+ * Fonts are inherited from the host page (no font-family / font-size here).
+ * Light and dark mode via prefers-color-scheme; force with
+ * [data-agrid-theme="dark"|"light"] on any ancestor.
+ */
+.agrid-root {
+  --agrid-line: #000; --agrid-bg: #ffffff; --agrid-bg-alt: #f4f7fa;
+  --agrid-fg: #111111; --agrid-head-bg: #c9dced; --agrid-row-head-bg: #f4d7ad;
+  --agrid-row-head-bg-alt: #d4dde6; --agrid-focus: #0a5ad6;
+  --agrid-empty: #666666;
+  color: var(--agrid-fg);
+}
+@media (prefers-color-scheme: dark) {
+  .agrid-root {
+    --agrid-line: #000; --agrid-bg: #14171c; --agrid-bg-alt: #1b1f26;
+    --agrid-fg: #f2f4f7; --agrid-head-bg: #334b63; --agrid-row-head-bg: #5a432c;
+    --agrid-row-head-bg-alt: #262e39; --agrid-focus: #4ea1ff;
+    --agrid-empty: #9aa4b2;
+  }
+}
+[data-agrid-theme="dark"] .agrid-root, .agrid-root[data-agrid-theme="dark"] {
+  --agrid-line: #000; --agrid-bg: #14171c; --agrid-bg-alt: #1b1f26;
+  --agrid-fg: #f2f4f7; --agrid-head-bg: #334b63; --agrid-row-head-bg: #5a432c;
+  --agrid-row-head-bg-alt: #262e39; --agrid-focus: #4ea1ff;
+  --agrid-empty: #9aa4b2;
+}
+[data-agrid-theme="light"] .agrid-root, .agrid-root[data-agrid-theme="light"] {
+  --agrid-line: #000; --agrid-bg: #fff; --agrid-bg-alt: #f4f7fa;
+  --agrid-fg: #111; --agrid-head-bg: #e7edf3; --agrid-row-head-bg: #dde5ed;
+  --agrid-row-head-bg-alt: #d4dde6; --agrid-focus: #0a5ad6;
+  --agrid-empty: #666;
+}
+
+.agrid-options {
+  border: 1px solid var(--agrid-line); border-radius: 8px;
+  padding: .5rem .8rem; margin: .5rem 0;
+}
+.agrid-options legend { font-weight: bold; padding: 0 .4rem; }
+.agrid-toggle { display: block; margin: .2rem 0; }
+
+.agrid {
+  display: block; margin-top: .5rem;
+  background: var(--agrid-bg); border: 3px solid var(--agrid-line);
+}
+.agrid-row { display: flex; }
+.agrid-row + .agrid-row { border-top: 3px solid var(--agrid-line); }
+.agrid-head { background: var(--agrid-head-bg); }
+.agrid-row-header {
+  background: var(--agrid-row-head-bg);
+  font-weight: 600;
+}
+
+.agrid-cell {
+  padding: .4rem .55rem; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+  cursor: pointer;
+}
+.agrid-cell + .agrid-cell { border-left: 3px solid var(--agrid-line); }
+.agrid-h { font-weight: 700; user-select: none; }
+.agrid-ro { opacity: .92; }
+.agrid-empty { color: var(--agrid-empty); font-style: italic; }
+
+/* High-visibility selection: thick outline plus a black/yellow hazard ring */
+.agrid-cell:focus {
+  outline: 4px solid var(--agrid-focus); outline-offset: -4px;
+  box-shadow: inset 0 0 0 2px #000, inset 0 0 0 7px #ffd400, inset 0 0 0 9px #000;
+  position: relative; z-index: 1;
+}
+@media (forced-colors: active) {
+  .agrid-cell:focus { outline: 4px solid Highlight; box-shadow: none; }
+}
+
+.agrid-editing { padding: 0 !important; cursor: text; }
+.agrid-editing input {
+  width: 100%; font: inherit; color: var(--agrid-fg); background: var(--agrid-bg);
+  border: 3px solid var(--agrid-focus); padding: .35rem .5rem; box-sizing: border-box;
+}
+.agrid-editing input.agrid-invalid { border-color: #c00; background: #fff2f2; }
+
+.agrid-has-info { position: relative; }
+.agrid-has-info::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-style: solid;
+  border-width: 0 .6rem .6rem 0;
+  border-color: transparent #0a5ad6 transparent transparent;
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .agrid-has-info::after { border-right-color: CanvasText; }
+}
+
+.agrid-row.agrid-section-start > .agrid-cell { border-top: 4px solid var(--agrid-line, #000); }
+.agrid-attention { position: relative; }
+.agrid-attention::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: .3rem;
+  background: #c75000;
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .agrid-attention::before { background: Mark; }
+}
+
+.agrid-find-popup {
+  position: fixed;
+  z-index: 10001;
+  padding: .4rem;
+  color: var(--agrid-fg, #111);
+  background: var(--agrid-bg, #fff);
+  border: 3px solid var(--agrid-line, #000);
+  box-shadow: 0 .4rem 1rem rgba(0, 0, 0, .35);
+}
+.agrid-find-input { font: inherit; min-width: 18rem; padding: .35rem .5rem; }
+.agrid-find-input:focus { outline: 4px solid #ffd400; outline-offset: 0; }
+
+.agrid-list-popup {
+  position: fixed;
+  z-index: 10001;
+  max-width: min(40rem, calc(100vw - 1rem));
+  max-height: min(24rem, calc(100vh - 1rem));
+  overflow: auto;
+  color: var(--agrid-fg, #111);
+  background: var(--agrid-bg, #fff);
+  border: 3px solid var(--agrid-line, #000);
+  box-shadow: 0 .4rem 1rem rgba(0, 0, 0, .35);
+}
+.agrid-list-filter {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: .4rem .55rem;
+  font: inherit;
+  color: inherit;
+  background: var(--agrid-bg, #fff);
+  border: 0;
+  border-bottom: 2px solid var(--agrid-line, #000);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.agrid-list-filter:focus { outline: 4px solid #ffd400; outline-offset: -4px; }
+.agrid-list-option[hidden] { display: none; }
+.agrid-list-option {
+  padding: .45rem .65rem;
+  cursor: pointer;
+}
+.agrid-list-option + .agrid-list-option { border-top: 1px solid var(--agrid-line, #000); }
+.agrid-list-option-active,
+.agrid-list-option:hover {
+  color: #fff;
+  background: #0a5ad6;
+}
+/* multi-select checklist */
+.agrid-list-multi .agrid-list-option { display: flex; align-items: center; gap: .55rem; }
+.agrid-list-check {
+  flex: none;
+  box-sizing: border-box;
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 2px solid currentColor;
+  border-radius: 2px;
+  background: var(--agrid-bg, #fff);
+  position: relative;
+}
+.agrid-list-option-checked .agrid-list-check::after {
+  content: "";
+  position: absolute;
+  left: .28rem;
+  top: .05rem;
+  width: .3rem;
+  height: .6rem;
+  border: solid #111;
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+.agrid-list-hint {
+  position: sticky;
+  bottom: 0;
+  padding: .35rem .55rem;
+  font-size: .85em;
+  background: var(--agrid-bg, #fff);
+  border-top: 2px solid var(--agrid-line, #000);
+}
+@media (forced-colors: active) {
+  .agrid-list-option-active { color: HighlightText; background: Highlight; }
+  .agrid-list-filter:focus { outline-color: Highlight; }
+  .agrid-list-check { background: Canvas; border-color: CanvasText; }
+  .agrid-list-option-checked .agrid-list-check::after { border-color: CanvasText; }
+}
+
+.agrid-sr {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.agrid-dialog-backdrop{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:1rem}.agrid-dialog{width:min(48rem,100%);max-height:88vh;overflow:auto;background:var(--agrid-bg,#fff);color:var(--agrid-fg,#111);border:3px solid currentColor;border-radius:8px;padding:1rem 1.25rem}.agrid-dialog fieldset{margin:.5rem 0 1rem}.agrid-dialog label{display:block;margin:.4rem 0}.agrid-dialog button{font:inherit;padding:.45rem .8rem}.agrid-dialog :focus{outline:4px solid #0a5ad6;outline-offset:3px}
+
+/* Optional visual differentiation. Colour is supplemental; borders and focus remain. */
+.agrid-root{--agrid-row-alt-bg:#dce9f3;--agrid-col-alt-bg:#eee4f5;--agrid-selection-bg:rgba(10,90,214,.18)}
+.agrid.agrid-use-alternate-rows .agrid-row-alt > .agrid-cell:not(.agrid-row-header){background-color:var(--agrid-row-alt-bg)!important}
+.agrid.agrid-use-alternate-columns .agrid-cell.agrid-col-alt:not(.agrid-row-header){background-color:var(--agrid-col-alt-bg)!important}
+.agrid-head:not(.agrid-distinct-head) .agrid-cell,.agrid:not(.agrid-use-distinct-headers) .agrid-row-header{background:var(--agrid-bg)}
+.agrid .agrid-cell.agrid-selected{background:var(--agrid-selection-bg)!important;box-shadow:inset 0 0 0 3px #0a5ad6}
+@media (prefers-color-scheme:dark){.agrid-root{--agrid-row-alt-bg:#253244;--agrid-col-alt-bg:#362d42;--agrid-selection-bg:rgba(78,161,255,.22)}}
+@media (forced-colors:active){.agrid-selected{outline:3px solid Highlight;outline-offset:-3px;box-shadow:none}}
+
+/* Header colours remain stable; zebra shading applies only to body data cells. */
+.agrid.agrid-use-distinct-headers .agrid-row-header{background:var(--agrid-row-head-bg)!important}
+.agrid.agrid-use-distinct-headers .agrid-head .agrid-cell{background:var(--agrid-head-bg)!important}
+.agrid.agrid-use-distinct-headers .agrid-head .agrid-row-header{background:var(--agrid-head-bg)!important}
+
+/* Sortable column headers (config.sortable) */
+.agrid-sortable { cursor: pointer; }
+.agrid-sortable:hover { text-decoration: underline; }
+.agrid-sort-mark { font-size: .75em; white-space: nowrap; }
+
+/* Filtering and hidden columns (config.filterable) */
+.agrid-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: 0 0 .5rem; }
+.agrid-toolbar-btn[hidden] { display: none; }
+.agrid-toolbar-btn { font: inherit; padding: .35rem .7rem; }
+.agrid-toolbar-btn:focus { outline: 3px solid #0a5ad6; outline-offset: 2px; }
+.agrid-toolbar-status { font-size: .95em; }
+.agrid-filter-mark { font-size: .75em; white-space: nowrap; }
+.agrid-filtered { box-shadow: inset 0 -4px 0 #0a5ad6; }
+.agrid-dialog-status { font-weight: 600; min-height: 1.5em; }
+.agrid-filter-row { margin: 0 0 .75rem; padding-bottom: .5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
+.agrid-filter-row > label { display: block; font-weight: 600; margin: 0 0 .2rem; }
+.agrid-filter-row input[type="search"] { font: inherit; width: 100%; max-width: 28rem; box-sizing: border-box; padding: .3rem .4rem; }
+.agrid-filter-row fieldset { margin: .4rem 0 0; }
+.agrid-filter-row input[type="search"] { display: block; background: var(--agrid-bg, #fff); color: inherit; border: 1px solid currentColor; border-radius: 4px; }
+.agrid-filter-row fieldset { max-height: 14rem; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0 1rem; }
+.agrid-filter-row fieldset legend { font-weight: 600; }
+.agrid-dialog fieldset label { display: flex; align-items: flex-start; gap: .5rem; font-weight: 400; margin: .15rem 0; }
+.agrid-dialog legend h3, .agrid-dialog legend h4 { margin: 0; font-size: 1.1em; }
+.agrid-dialog h4 { margin: 1rem 0 .25rem; font-size: 1.05em; }
+.agrid-dialog legend h4 { margin: 0; }
+.agrid-dialog input[type="checkbox"] { display: inline-block; width: 1.1rem; height: 1.1rem; min-width: 1.1rem; margin: .15rem 0 0; padding: 0; flex: none; }
+@media (forced-colors: active) { .agrid-filtered { border-bottom: 4px solid Highlight; box-shadow: none; } }

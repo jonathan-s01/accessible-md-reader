@@ -1,0 +1,36 @@
+:root { color-scheme: light dark; --fg:#1a1a1a; --bg:#fff; --muted:#555; --line:#bbb; --focus:#0b5fff; --code:#f3f3f3; }
+@media (prefers-color-scheme: dark) { :root { --fg:#eee; --bg:#1c1c1e; --muted:#aaa; --line:#555; --focus:#6ea8ff; --code:#2a2a2d; } }
+html, body { margin:0; background:var(--bg); color:var(--fg); }
+body { font: 18px/1.55 -apple-system, system-ui, sans-serif; }
+#doc { max-width: 52em; margin: 0 auto; padding: 1.5em 2em 4em; outline: none; }
+:focus-visible, .blk:focus, [data-cell]:focus, section.tbl:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+a { color: var(--focus); }
+/* High-contrast selection, also visible when the window is inactive */
+::selection { background: #ffd400; color: #000; }
+pre, code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; }
+pre { background: var(--code); padding: .75em 1em; overflow-x: auto; white-space: pre-wrap; }
+blockquote { margin: 1em 0; padding-left: 1em; border-left: 4px solid var(--line); }
+ul.tight > li > p, ol.tight > li > p { margin: .15em 0; }
+hr { border: 0; border-top: 2px solid var(--line); }
+img { max-width: 100%; }
+
+/* Symbols shown: raw source per block, real semantics kept */
+#doc.symbols .raw { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: .95em; }
+#doc.symbols ul, #doc.symbols ol { list-style: none; padding-left: 0; }
+#doc.symbols blockquote { border-left: 0; padding-left: 0; margin-left: 0; }
+#doc.symbols h1, #doc.symbols h2, #doc.symbols h3, #doc.symbols h4, #doc.symbols h5, #doc.symbols h6 { font-family: ui-monospace, Menlo, monospace; }
+#doc.symbols pre.raw { background: transparent; padding: 0; }
+#doc.editing [contenteditable], #doc[contenteditable="true"] { caret-color: #ff2d55; }
+#doc.editing [contenteditable]:hover { background: var(--code); }
+
+/* Tables */
+section.tbl { margin: 1.25em 0; }
+.tbar { display: flex; gap: 1em; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: .9em; margin-bottom: .35em; }
+.tbar select { font-size: 1em; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid var(--line); padding: .35em .6em; vertical-align: top; }
+th { background: var(--code); text-align: left; }
+#doc.symbols th, #doc.symbols td, #doc.symbols .cv { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; }
+ul.lrow { list-style: none; padding: .4em 0; margin: 0; border-top: 1px solid var(--line); }
+ul.lrow li { padding: .1em 0; }
+.lh { color: var(--muted); }
