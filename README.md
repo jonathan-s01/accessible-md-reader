@@ -40,7 +40,9 @@ Reading (when not editing): the document is one read-only text area, so arrows, 
 | Enter | Open the link at the caret |
 | Tab on a table's summary line | Move into the table (Escape comes back) |
 
-After a line move onto a heading the app adds "heading level N", and after a character or word move into a link, bold, italic, code or strikethrough it says which. These are queued announcements, so they follow the screen reader's own speech. VoiceOver's Quick Nav must be off for the letter keys to reach the app.
+The same keys work with Option held down. While editing, only the Option versions work (plain letters type), and they find their targets in the Markdown source: links are `[text](url)`, `[text][ref]`, `<https://…>` and bare `https://` addresses, graphics are `![alt]`, and code blocks are skipped.
+
+After a caret move, in either mode, the app says what you entered or left: "heading level 2", "list item 3 of 5", with ", level 2" for nested lists and ", checked" or ", not checked" for tasks, "block quote", "code block, python", "table", and "out of list" and so on. It only speaks when that changes, so moving within one paragraph or list item says nothing extra. While editing, this comes from the source as it is now, so a list item you have just typed is counted. When reading, a character or word move into a link, bold, italic, code or strikethrough also says which. These are queued announcements, so they follow the screen reader's own speech. VoiceOver's Quick Nav must be off for the letter keys to reach the app.
 
 The current table is the one that holds keyboard focus. If focus is not in a table, it's the last table you were in, or the only table in the file. Each table also has a View pop-up button above it.
 
@@ -48,7 +50,7 @@ The current table is the one that holds keyboard focus. If focus is not in a tab
 
 - Symbols hidden: the normal rendered document.
 - Symbols shown: each block shows its exact source text, including inline markup, but keeps its role (heading level, list, quote). VoiceOver still announces a heading while it reads `## Setup`.
-- Editing: turning editing on also shows symbols. Each block becomes an editable field holding its own source lines. Arrow keys continue into the next or previous block at the ends. A change replaces only that block's lines in the file, so everything else stays byte-for-byte the same. Turning editing off puts symbols back the way they were.
+- Editing: turning editing on also shows symbols. Each block becomes an editable field holding its own source lines. Up and Down move one line at a time, wrapped lines included, and continue into the next or previous block; Left and Right do the same at the ends. A change replaces only that block's lines in the file, so everything else stays byte-for-byte the same. Turning editing off puts symbols back the way they were.
 - Tables while editing: cells can be edited in all three views. Editing a cell rewrites only that table, as a tidy pipe table. Any `|` you type is escaped as `\|`.
 - Linear view: one line per cell. Only the first row has `Header: ` labels; change `LINEAR_LABELS` in `web/app.js` to `"everyRow"` or `"none"`.
 - The app remembers the default table view and the symbols setting. Per-table view choices are remembered for each file and table number.

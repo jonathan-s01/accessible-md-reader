@@ -11,6 +11,7 @@
  *   Cmd+Option+1/2/3    current table: normal / linear / grid
  *   Cmd+Option+Shift+1/2/3  default table view
  *   Cmd+S               save
+ *   Option+H, K, L, I, T, Q, G, X, 1-6 (Shift: previous)  jump, in either mode (see Reader)
  */
 (function () {
   "use strict";
@@ -114,7 +115,7 @@
   }
 
   function leafHTML(b) {
-    const base = `data-b="${b.idx}" data-line="${b.start}"`;
+    const base = `data-b="${b.idx}" data-line="${b.start}" data-type="${b.type}"${b.type === "code" && b.lang ? ` data-lang="${esc(b.lang)}"` : ""}`;
     if (b.type === "table") return `<div class="tbl-slot" data-t="${b.k}"></div>`;
     if (S.symbols) {
       const ed = S.editing ? ` contenteditable="plaintext-only" spellcheck="true"` : "";
@@ -295,6 +296,7 @@
     if (r === -1) t.header[c] = value; else if (t.rows[r]) t.rows[r][c] = value; else return;
     MD.spliceLeaf(S.lines, S.leaves, t, MD.tableToLines(t));
     changed();
+    Reader.edited();
   }
 
   docEl.addEventListener("input", e => {
@@ -311,6 +313,7 @@
     if (!leaf || leaf.type === "table") return;
     MD.spliceLeaf(S.lines, S.leaves, leaf, readText(target).split("\n"));
     changed();
+    Reader.edited();
   });
 
   // Moving past the start/end of one editable block continues into the next.
@@ -320,7 +323,26 @@
     const r = sel.getRangeAt(0);
     const before = document.createRange(); before.selectNodeContents(elm); before.setEnd(r.startContainer, r.startOffset);
     const after = document.createRange(); after.selectNodeContents(elm); after.setStart(r.endContainer, r.endOffset);
-    return { atStart: before.toString().length === 0, atEnd: after.toString().replace(/\n$/, "").length === 0 };
+    const b = before.toString(), a = after.toString().replace(/\n$/, "");
+    // First/last line: compare the caret's position on screen with the block's
+    // start/end (so wrapped lines count), or fall back to line breaks in the text.
+    const top = (node, off) => {
+      if (node.nodeType === 1) {
+        const kid = node.childNodes[off], prev = node.childNodes[off - 1];
+        if (kid && kid.nodeType === 3) { node = kid; off = 0; }
+        else if (prev && prev.nodeType === 3) { node = prev; off = prev.length; }
+      }
+      const rng = document.createRange(); rng.setStart(node, off); rng.collapse(true);
+      const rs = rng.getClientRects(); const x = rs.length ? rs[rs.length - 1] : rng.getBoundingClientRect();
+      return x && x.height ? x : null;
+    };
+    const c = top(r.startContainer, r.startOffset), cs = top(elm, 0), ce = top(elm, elm.childNodes.length);
+    const near = (x, y) => Math.abs(x.top - y.top) < Math.max(x.height, y.height) / 2;
+    return {
+      atStart: b.length === 0, atEnd: a.length === 0,
+      firstLine: c && cs ? near(c, cs) : !b.includes("\n"),
+      lastLine: c && ce ? near(c, ce) : !a.includes("\n")
+    };
   }
   function placeCaret(elm, atEnd) {
     elm.focus();
@@ -337,7 +359,8 @@
     const back = e.key === "ArrowLeft" || (isBlock && e.key === "ArrowUp");
     if (!fwd && !back) return;
     const edge = caretEdge(cur);
-    if (!edge || (fwd && !edge.atEnd) || (back && !edge.atStart)) return;
+    const vertical = /^Arrow(Up|Down)$/.test(e.key);
+    if (!edge || (fwd && !(vertical ? edge.lastLine : edge.atEnd)) || (back && !(vertical ? edge.firstLine : edge.atStart))) return;
     const all = Array.from(docEl.querySelectorAll('[contenteditable="plaintext-only"]'));
     const next = all[all.indexOf(cur) + (fwd ? 1 : -1)];
     if (!next) return;
@@ -379,11 +402,14 @@
     if (s) S.lastTable = +s.dataset.t;
   });
 
-  // ---------- reading (view mode) ----------
+  // ---------- reading and moving ----------
   // In view mode the whole document is one read-only text area. The screen reader
   // reads arrows, selection, capitals and positions itself; typing is blocked; NVDA's
-  // single-letter keys move the caret by element. The app only adds what a text area
-  // can't say: the heading level after a line move, and the element entered
+  // single-letter keys (or Option+letter) move the caret by element. In edit mode
+  // the same keys need Option and find their targets in the source text.
+  // In both modes the app adds what a text area can't say, as queued speech after a
+  // caret move: the structure entered or left (heading level, list item x of y,
+  // block quote, code block, table), and in view mode the inline element entered
   // (link, bold...) after a character or word move.
   const Reader = (function () {
     const INLINE = [["a[href]", "link"], ["strong, b", "bold"], ["em, i", "italic"], ["code", "code"], ["s, del", "strikethrough"]];
@@ -399,8 +425,108 @@
     const within = (n, q) => { const e = elOf(n), m = e && e.closest(q); return m && docEl.contains(m) ? m : null; };
     let pending = null, pendingTimer = 0, lastInline = [];
 
+    // ----- context: what the caret is inside -----
+    // A context is a list of {id, say, out}, outermost first. Moving between two
+    // positions says "out" for each entry left and "say" for each entry entered.
+    let lastCtx = [];
+    const itemSay = (i, n, depth, task) =>
+      `list item ${i + 1} of ${n}${depth > 1 ? `, level ${depth}` : ""}${task === true ? ", checked" : task === false ? ", not checked" : ""}`;
+    const codeSay = lang => `code block${lang ? ", " + lang : ""}`;
+
+    function contextChange(ctx) {
+      const now = new Set(ctx.map(c => c.id)), before = new Set(lastCtx.map(c => c.id));
+      const parts = [];
+      for (let k = lastCtx.length - 1; k >= 0; k--) if (!now.has(lastCtx[k].id) && lastCtx[k].out) parts.push(lastCtx[k].out);
+      for (const c of ctx) if (!before.has(c.id) && c.say) parts.push(c.say);
+      lastCtx = ctx;
+      return parts;
+    }
+
+    // View mode: from the rendered elements around a node.
+    function domContext(node) {
+      const chain = [];
+      for (let e = elOf(node); e && e !== docEl && docEl.contains(e); e = e.parentElement) chain.unshift(e);
+      const out = [];
+      let depth = 0;
+      for (const x of chain) {
+        const tag = x.tagName;
+        if (tag === "BLOCKQUOTE") out.push({ id: x, say: "block quote", out: "out of block quote" });
+        else if (tag === "UL" || tag === "OL") { depth++; out.push({ id: x, say: "", out: "out of list" }); }
+        else if (tag === "LI") {
+          const items = Array.from(x.parentElement.children).filter(c => c.tagName === "LI");
+          const box = x.querySelector(":scope > input[type=checkbox]");
+          out.push({ id: x, say: itemSay(items.indexOf(x), items.length, depth, box ? box.checked : null) });
+        }
+        else if (/^H[1-6]$/.test(tag)) out.push({ id: x, say: `heading level ${tag[1]}` });
+        else if (tag === "PRE" && x.dataset.type === "code") out.push({ id: x, say: codeSay(x.dataset.lang), out: "out of code block" });
+        else if (tag === "SECTION" && x.classList.contains("tbl")) out.push({ id: x, say: "", out: "out of table" });
+      }
+      return out;
+    }
+
+    // Edit mode: from the source, reparsed after every edit, so it is current while typing.
+    let tree = null;
+    const blocks = () => tree || (tree = MD.parse(S.lines.join("\n")).blocks);
+    function srcContext(line) {
+      const out = [];
+      (function walk(list, depth) {
+        for (const b of list) {
+          if (line < b.start || line >= b.end) continue;
+          if (b.type === "blockquote") { out.push({ id: "q" + b.start, say: "block quote", out: "out of block quote" }); walk(b.children, depth); }
+          else if (b.type === "list") {
+            out.push({ id: "l" + b.start, say: "", out: "out of list" });
+            const i = b.items.findIndex(it => line >= it.start && line < it.end);
+            if (i >= 0) {
+              const it = b.items[i];
+              out.push({ id: "i" + it.start, say: itemSay(i, b.items.length, depth + 1, it.task) });
+              walk(it.children, depth + 1);
+            }
+          }
+          else if (b.type === "heading") out.push({ id: "h" + b.start, say: `heading level ${b.level}` });
+          else if (b.type === "code") out.push({ id: "c" + b.start, say: codeSay(b.lang), out: "out of code block" });
+          else if (b.type === "table") out.push({ id: "t" + b.start, say: "table", out: "out of table" });
+          return;
+        }
+      })(blocks(), 0);
+      return out;
+    }
+
+    // Edit mode: text of a fragment with line breaks, as readText sees them.
+    function fragText(root) {
+      let out = "";
+      (function walk(n) {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 3) out += c.data;
+          else if (c.nodeName === "BR") out += "\n";
+          else { if (/^(DIV|P)$/.test(c.nodeName) && out && !out.endsWith("\n")) out += "\n"; walk(c); }
+        }
+      })(root);
+      return out;
+    }
+    // Edit mode: the caret's source line and column, or null.
+    function editPos() {
+      const a = document.activeElement;
+      if (!a || !docEl.contains(a)) return null;
+      const sec = a.closest("section.tbl");
+      if (sec) { const t = S.leaves[+sec.dataset.b]; return t ? { line: t.start, col: 0 } : null; }
+      const blk = a.closest("[data-b]");
+      const leaf = blk && blk.isContentEditable && S.leaves[+blk.dataset.b];
+      if (!leaf) return null;
+      const s = sel();
+      let before = "";
+      if (s.rangeCount && blk.contains(s.focusNode)) {
+        const r = document.createRange(); r.selectNodeContents(blk); r.setEnd(s.focusNode, s.focusOffset);
+        before = fragText(r.cloneContents());
+      }
+      const parts = before.split("\n");
+      return { line: leaf.start + parts.length - 1, col: parts[parts.length - 1].length };
+    }
+    function editContext() { const p = editPos(); return p ? srcContext(p.line) : []; }
+
     // Called after every render.
     function setup() {
+      tree = null;
+      lastCtx = [];
       if (S.editing) { docEl.removeAttribute("contenteditable"); return; }
       docEl.setAttribute("contenteditable", "true");
       docEl.setAttribute("spellcheck", "false");
@@ -408,6 +534,9 @@
       docEl.setAttribute("autocapitalize", "off");
       docEl.querySelectorAll("hr, input").forEach(e => e.setAttribute("contenteditable", "false"));
     }
+    // Called after every edit: the structure may have changed, and the caret's
+    // context is taken as known so the next move only reports real changes.
+    function edited() { tree = null; lastCtx = editContext(); }
 
     function firstText(e) {
       const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, {
@@ -426,6 +555,7 @@
       const s = sel(); s.removeAllRanges(); s.addRange(r);
       (elOf(r.startContainer) || e).scrollIntoView({ block: "nearest" });
       lastInline = inlineKinds(t || e);
+      lastCtx = domContext(t || e);
     }
 
     // Text node holding the character the caret just crossed (forward: before it; backward: after it).
@@ -451,12 +581,13 @@
     const firstLine = e => ((e.innerText || e.textContent || "").trim().split("\n")[0] || "").trim();
     function describe(e) {
       const tag = e.tagName.toLowerCase();
-      const box = e.querySelector && e.querySelector(":scope > input[type=checkbox]");
-      const task = box ? (box.checked ? "checked, " : "not checked, ") : "";
       if (/^h[1-6]$/.test(tag)) return `heading level ${tag[1]}, ${firstLine(e)}`;
       if (tag === "a") return `link, ${e.textContent.trim()}`;
       if (tag === "ul" || tag === "ol") return `list with ${e.children.length} items, ${firstLine(e)}`;
-      if (tag === "li") return task + firstLine(e);
+      if (tag === "li") {
+        const c = domContext(e).filter(x => x.id === e)[0];
+        return `${c ? c.say : "list item"}, ${firstLine(e)}`;
+      }
       if (tag === "section") return (e.querySelector(".tinfo") || e).textContent;
       if (tag === "blockquote") return `block quote, ${firstLine(e)}`;
       if (tag === "img") return `graphic, ${e.getAttribute("alt") || "no description"}`;
@@ -479,6 +610,97 @@
       say(describe(target));
     }
 
+    // ----- edit mode jumps: targets are found in the source -----
+    const lineText = n => (S.lines[n] || "").trim();
+    const LINK_RE = /(?<!!)\[([^\]\n]+)\](?=[(\[])|<(https?:[^>\s]+)>|(?<![<(\w])(https?:\/\/[^\s)<>]+)/g;
+    const IMG_RE = /!\[([^\]\n]*)\]/g;
+    function srcTargets(key) {
+      const out = [];
+      const codeLines = new Set();
+      (function walk(list, depth) {
+        for (const b of list) {
+          if (b.type === "code") for (let n = b.start; n < b.end; n++) codeLines.add(n);
+          else if (b.type === "heading") {
+            if (key === "h" || key === String(b.level)) out.push({ line: b.start, col: 0, say: `heading level ${b.level}, ${MD.plainOf(b.text)}` });
+          }
+          else if (b.type === "table") { if (key === "t") out.push({ line: b.start, col: 0, table: true }); }
+          else if (b.type === "blockquote") {
+            if (key === "q") out.push({ line: b.start, col: 0, say: `block quote, ${lineText(b.start)}` });
+            walk(b.children, depth);
+          }
+          else if (b.type === "list") {
+            if (key === "l") out.push({ line: b.start, col: 0, say: `list with ${b.items.length} items, ${lineText(b.start)}` });
+            b.items.forEach((it, i) => {
+              if (key === "i") out.push({ line: it.start, col: 0, say: `${itemSay(i, b.items.length, depth + 1, it.task)}, ${lineText(it.start)}` });
+              if (key === "x" && it.task !== null) out.push({ line: it.start, col: 0, say: `check box, ${it.task ? "checked" : "not checked"}, ${lineText(it.start)}` });
+              walk(it.children, depth + 1);
+            });
+          }
+        }
+      })(blocks(), 0);
+      if (key === "k" || key === "g") {
+        const re = key === "g" ? IMG_RE : LINK_RE;
+        S.lines.forEach((t, n) => {
+          if (codeLines.has(n)) return;
+          for (const m of t.matchAll(re)) {
+            out.push({ line: n, col: m.index, say: key === "g" ? `graphic, ${m[1] || "no description"}` : `link, ${m[1] || m[2] || m[3]}` });
+          }
+        });
+      }
+      return out.sort((a, b) => a.line - b.line || a.col - b.col);
+    }
+    function leafFor(line) {
+      let best = null;
+      for (const l of S.leaves) { if (l.start <= line) best = l; if (l.start <= line && line < l.end) return l; }
+      return best;
+    }
+    // Puts the caret at a character offset in an editable block (a <br> counts as one).
+    function setCaret(blk, off) {
+      blk.focus({ preventScroll: true });
+      const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      const r = document.createRange();
+      r.selectNodeContents(blk); r.collapse(true);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.nodeType === 3) {
+          if (off <= n.length) { r.setStart(n, off); break; }
+          off -= n.length;
+        } else if (n.nodeName === "BR") {
+          if (off === 0) { r.setStartBefore(n); break; }
+          off--;
+          r.setStartAfter(n);
+        }
+      }
+      r.collapse(true);
+      const s = sel(); s.removeAllRanges(); s.addRange(r);
+      (elOf(r.startContainer) || blk).scrollIntoView({ block: "nearest" });
+    }
+    function editJump(key, back) {
+      const name = QUICK[key][1];
+      const cur = editPos() || { line: back ? Infinity : -1, col: 0 };
+      const after = t => t.line > cur.line || (t.line === cur.line && t.col > cur.col);
+      const list = srcTargets(key);
+      let target = null;
+      if (back) { for (const t of list) if (t.line < cur.line || (t.line === cur.line && t.col < cur.col)) target = t; }
+      else target = list.find(after) || null;
+      if (!target) { say(`no ${back ? "previous" : "next"} ${name}`); return; }
+      const leaf = leafFor(target.line);
+      if (!leaf) return;
+      if (leaf.type === "table") {
+        const sec = docEl.querySelector(`section.tbl[data-t="${leaf.k}"]`);
+        if (!sec) return;
+        focusTable(sec, leaf.k);
+        say((sec.querySelector(".tinfo") || sec).textContent);
+      } else {
+        const blk = docEl.querySelector(`[data-b="${leaf.idx}"]`);
+        if (!blk || !blk.isContentEditable) return;
+        let off = target.col;
+        for (let n = leaf.start; n < Math.min(target.line, leaf.end); n++) off += S.lines[n].length + 1;
+        setCaret(blk, off);
+        say(target.say);
+      }
+      lastCtx = srcContext(target.line);
+    }
+
     function linkAt() {
       const s = sel();
       if (!s.rangeCount) return null;
@@ -495,8 +717,34 @@
     let returning = false;
     function backToTable(sec) { returning = true; try { caretAt(sec); } finally { returning = false; } say(describe(sec)); }
 
+    // Caret moves in either mode: remember the kind of move; selectionchange reports what changed.
     window.addEventListener("keydown", e => {
-      if (e.defaultPrevented || S.editing) return;
+      if (!/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) return;
+      const a = document.activeElement;
+      const ok = S.editing
+        ? a && docEl.contains(a) && (a.isContentEditable || a.matches("section.tbl")) && !a.closest("[role=application]")
+        : a === docEl;
+      if (!ok) return;
+      const line = /Up|Down/.test(e.key) && !(e.ctrlKey && /Arrow/.test(e.key));
+      const chars = /^Arrow(Left|Right)$/.test(e.key) && !e.metaKey && !e.ctrlKey;
+      pending = S.editing || line || chars ? { line, fwd: /Right|Down/.test(e.key), ext: e.shiftKey } : null;
+      clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(() => { pending = null; }, 400);
+    }, true);
+
+    window.addEventListener("keydown", e => {
+      if (e.defaultPrevented) return;
+      const m = /^Key([A-Z])$/.exec(e.code) || /^Digit([1-6])$/.exec(e.code);
+      const key = m && m[1].toLowerCase();
+      if (S.editing) {
+        // Option+letter: in a text field plain letters type.
+        if (!e.altKey || e.metaKey || e.ctrlKey || !key || !QUICK[key]) return;
+        const a = document.activeElement;
+        if (a && a.closest && a.closest("[role=application]")) return;
+        e.preventDefault();
+        editJump(key, e.shiftKey);
+        return;
+      }
       const a = document.activeElement;
       if (e.key === "Escape" && a && a !== docEl) {
         const sec = a.closest && a.closest("section.tbl");
@@ -504,14 +752,7 @@
         return;
       }
       if (a !== docEl) return;
-      if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) {
-        const line = /Up|Down/.test(e.key) && !(e.ctrlKey && /Arrow/.test(e.key));
-        const chars = /^Arrow(Left|Right)$/.test(e.key) && !e.metaKey && !e.ctrlKey;
-        pending = line || chars ? { line, fwd: /Right|Down/.test(e.key), ext: e.shiftKey } : null;
-        clearTimeout(pendingTimer);
-        pendingTimer = setTimeout(() => { pending = null; }, 400);
-        return;
-      }
+      if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) return;
       if (e.metaKey || e.ctrlKey) return;
       const s = sel();
       if (e.key === "Tab" && !e.shiftKey && !e.altKey) {
@@ -525,28 +766,24 @@
         if (link) openLink(link);
         return;
       }
-      if (e.altKey) return;
-      const m = /^Key([A-Z])$/.exec(e.code) || /^Digit([1-6])$/.exec(e.code);
-      const key = m && m[1].toLowerCase();
       if (key && QUICK[key]) { e.preventDefault(); jump(key, e.shiftKey); }
     });
 
     document.addEventListener("selectionchange", () => {
       const p = pending;
-      if (!p || S.editing || document.activeElement !== docEl) return;
+      if (!p) return;
       pending = null;
+      const speak = parts => { if (parts.length && !p.ext) say(parts.join(", "), true); };
+      if (S.editing) { speak(contextChange(editContext())); return; }
+      if (document.activeElement !== docEl) return;
       const s = sel();
       if (!s.rangeCount || !docEl.contains(s.focusNode)) return;
-      if (p.line) {
-        lastInline = inlineKinds(crossed(false));
-        const h = within(s.focusNode, "h1, h2, h3, h4, h5, h6");
-        if (h && !p.ext) say(`heading level ${h.tagName[1]}`, true);
-        return;
-      }
+      const ctx = contextChange(domContext(s.focusNode));
+      if (p.line) { lastInline = inlineKinds(crossed(false)); speak(ctx); return; }
       const kinds = inlineKinds(crossed(p.fwd));
       const entered = kinds.filter(k => !lastInline.includes(k));
       lastInline = kinds;
-      if (entered.length && !p.ext) say(entered.join(", "), true);
+      speak(ctx.concat(entered));
     });
 
     // The document is read-only outside edit mode.
@@ -559,7 +796,7 @@
       if (sec && docEl.contains(sec)) setTimeout(() => backToTable(sec), 0);
     });
 
-    return { setup, caretAt };
+    return { setup, caretAt, edited };
   })();
 
   // ---------- links ----------
