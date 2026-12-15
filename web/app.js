@@ -8,7 +8,7 @@
  * Commands (handled here so they work even when focus is in the grid):
  *   Cmd+E               editing on/off (editing forces symbols shown)
  *   Cmd+Shift+M         symbols shown/hidden
- *   Cmd+Option+1/2/3    current table: normal / linear / grid
+ *   Cmd+Option+1/2/3    current table: normal / linear / grid (editing: opens it in a pop-up)
  *   Cmd+Option+Shift+1/2/3  default table view
  *   Cmd+S               save
  *   Option+H, K, L, I, T, Q, G, X, 1-6 (Shift: previous)  jump, in either mode (see Reader)
@@ -73,20 +73,33 @@
   const rawOf = b => S.lines.slice(b.start, b.end).join("\n");
 
   // ---------- rendering ----------
-  function render(anchor) {
-    S.grids.forEach(g => { try { g.destroy(); } catch (_) {} });
-    S.grids = [];
+  function reparse() {
     const parsed = MD.parse(S.lines.join("\n"));
     S.lines = parsed.lines;
     S.leaves = MD.leaves(parsed.blocks);
     S.leaves.forEach((l, i) => { l.idx = i; });
     S.tables = S.leaves.filter(l => l.type === "table");
     S.tables.forEach((t, k) => { t.k = k; });
+    return parsed;
+  }
+  function render(anchor) {
+    S.grids.forEach(g => { try { g.destroy(); } catch (_) {} });
+    S.grids = [];
+    popup = null;
+    const parsed = reparse();
 
     docEl.classList.toggle("symbols", S.symbols);
     docEl.classList.toggle("editing", S.editing);
-    docEl.innerHTML = blocksHTML(parsed.blocks);
-    docEl.querySelectorAll(".tbl-slot").forEach(slot => placeTable(+slot.dataset.t, slot));
+    if (S.editing) {
+      // Edit mode: the whole file in one plain text area.
+      docEl.innerHTML = "";
+      const ta = el("textarea", { class: "src", spellcheck: "true", "aria-label": `${S.filename || "Document"}, editing` });
+      ta.value = S.lines.join("\n");
+      docEl.appendChild(ta);
+    } else {
+      docEl.innerHTML = blocksHTML(parsed.blocks);
+      docEl.querySelectorAll(".tbl-slot").forEach(slot => placeTable(+slot.dataset.t, slot));
+    }
     Reader.setup();
     if (anchor != null) restore(anchor);
     pushState();
@@ -299,77 +312,88 @@
     Reader.edited();
   }
 
+  const srcArea = () => docEl.querySelector("textarea.src");
+  function lineOffset(ta, line) {
+    let off = 0;
+    const ls = ta.value.split("\n");
+    for (let n = 0; n < Math.min(line, ls.length - 1); n++) off += ls[n].length + 1;
+    return off;
+  }
+  function caretLine(ta) { return ta.value.slice(0, ta.selectionStart).split("\n").length - 1; }
+  function caretToLine(ta, line, col) {
+    const off = lineOffset(ta, line) + (col || 0);
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(off, off);
+    // WebKit doesn't scroll a text area to a caret set by script; measure it with a hidden copy.
+    const cs = getComputedStyle(ta);
+    const m = el("div");
+    for (const p of ["font", "lineHeight", "letterSpacing", "whiteSpace", "wordWrap", "overflowWrap", "tabSize", "padding", "boxSizing"]) m.style[p] = cs[p];
+    Object.assign(m.style, { position: "absolute", visibility: "hidden", top: "0", left: "-9999px", width: ta.clientWidth + "px", height: "auto" });
+    m.textContent = ta.value.slice(0, off) + "\u200b";
+    document.body.appendChild(m);
+    const y = m.scrollHeight, lh = parseFloat(cs.lineHeight) || 20;
+    m.remove();
+    if (y - lh < ta.scrollTop || y > ta.scrollTop + ta.clientHeight) ta.scrollTop = Math.max(0, y - ta.clientHeight / 3);
+  }
+
   docEl.addEventListener("input", e => {
     if (!S.editing) return;
-    const target = e.target.closest ? e.target.closest("[data-b],[data-cell]") : null;
-    if (!target) return;
-    if (target.dataset.cell != null && target.closest("section.tbl")) {
-      const k = +target.closest("section.tbl").dataset.t;
-      const [r, c] = target.dataset.cell.split(",").map(Number);
-      cellEdited(S.tables[k], r, c, readText(target));
+    if (e.target.matches && e.target.matches("textarea.src")) {
+      S.lines = e.target.value.split("\n");
+      changed();
+      Reader.edited();
       return;
     }
-    const leaf = S.leaves[+target.dataset.b];
-    if (!leaf || leaf.type === "table") return;
-    MD.spliceLeaf(S.lines, S.leaves, leaf, readText(target).split("\n"));
-    changed();
-    Reader.edited();
+    const cell = e.target.closest ? e.target.closest("[data-cell]") : null;
+    const sec = cell && cell.closest("section.tbl");
+    if (!sec) return;
+    const [r, c] = cell.dataset.cell.split(",").map(Number);
+    cellEdited(S.tables[+sec.dataset.t], r, c, readText(cell));
   });
 
-  // Moving past the start/end of one editable block continues into the next.
-  function caretEdge(elm) {
-    const sel = window.getSelection();
-    if (!sel.rangeCount || !sel.isCollapsed) return null;
-    const r = sel.getRangeAt(0);
-    const before = document.createRange(); before.selectNodeContents(elm); before.setEnd(r.startContainer, r.startOffset);
-    const after = document.createRange(); after.selectNodeContents(elm); after.setStart(r.endContainer, r.endOffset);
-    const b = before.toString(), a = after.toString().replace(/\n$/, "");
-    // First/last line: compare the caret's position on screen with the block's
-    // start/end (so wrapped lines count), or fall back to line breaks in the text.
-    const top = (node, off) => {
-      if (node.nodeType === 1) {
-        const kid = node.childNodes[off], prev = node.childNodes[off - 1];
-        if (kid && kid.nodeType === 3) { node = kid; off = 0; }
-        else if (prev && prev.nodeType === 3) { node = prev; off = prev.length; }
-      }
-      const rng = document.createRange(); rng.setStart(node, off); rng.collapse(true);
-      const rs = rng.getClientRects(); const x = rs.length ? rs[rs.length - 1] : rng.getBoundingClientRect();
-      return x && x.height ? x : null;
-    };
-    const c = top(r.startContainer, r.startOffset), cs = top(elm, 0), ce = top(elm, elm.childNodes.length);
-    const near = (x, y) => Math.abs(x.top - y.top) < Math.max(x.height, y.height) / 2;
-    return {
-      atStart: b.length === 0, atEnd: a.length === 0,
-      firstLine: c && cs ? near(c, cs) : !b.includes("\n"),
-      lastLine: c && ce ? near(c, ce) : !a.includes("\n")
-    };
+  // Edit mode: Cmd+Option+1/2/3 opens the table under the caret in a pop-up.
+  let popup = null;
+  function openTable(view) {
+    const ta = srcArea();
+    if (!ta) return;
+    reparse();
+    const line = caretLine(ta);
+    const t = S.tables.find(x => x.start <= line && line < x.end);
+    if (!t) { announce(S.tables.length ? "Move into a table first." : "This document has no tables."); return; }
+    const k = t.k;
+    if (view === S.defaultView) delete S.tableViews[k]; else S.tableViews[k] = view;
+    native({ type: "tableViews", map: S.tableViews });
+    const dlg = el("dialog", { class: "tpop", "aria-label": `Table ${k + 1}` });
+    const slot = el("div");
+    const close = el("button", { type: "button" }, "Close");
+    dlg.append(slot, close);
+    docEl.appendChild(dlg);
+    popup = { dlg, k, line: t.start };
+    const sec = placeTable(k, slot);
+    close.addEventListener("click", () => dlg.close());
+    dlg.addEventListener("close", () => closeTable(dlg));
+    dlg.showModal();
+    focusTable(sec, k);
+    announce(`Table ${k + 1}, ${VIEW_NAMES[view]} view. Escape to close.`);
   }
-  function placeCaret(elm, atEnd) {
-    elm.focus();
-    const sel = window.getSelection(), r = document.createRange();
-    r.selectNodeContents(elm); r.collapse(!atEnd);
-    sel.removeAllRanges(); sel.addRange(r);
+  function closeTable(dlg) {
+    if (!popup || popup.dlg !== dlg) return;
+    const line = popup.line;
+    popup = null;
+    S.grids.forEach(g => { try { g.destroy(); } catch (_) {} });
+    S.grids = [];
+    dlg.remove();
+    const ta = srcArea();
+    if (!ta) return;
+    ta.value = S.lines.join("\n");
+    caretToLine(ta, line);
+    Reader.edited();
   }
-  docEl.addEventListener("keydown", e => {
-    if (!S.editing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    const cur = e.target;
-    if (!cur.isContentEditable || cur.closest(".thost .agrid, [role=application]")) return;
-    const isBlock = cur.classList.contains("blk");
-    const fwd = e.key === "ArrowRight" || (isBlock && e.key === "ArrowDown");
-    const back = e.key === "ArrowLeft" || (isBlock && e.key === "ArrowUp");
-    if (!fwd && !back) return;
-    const edge = caretEdge(cur);
-    const vertical = /^Arrow(Up|Down)$/.test(e.key);
-    if (!edge || (fwd && !(vertical ? edge.lastLine : edge.atEnd)) || (back && !(vertical ? edge.firstLine : edge.atStart))) return;
-    const all = Array.from(docEl.querySelectorAll('[contenteditable="plaintext-only"]'));
-    const next = all[all.indexOf(cur) + (fwd ? 1 : -1)];
-    if (!next) return;
-    e.preventDefault();
-    placeCaret(next, back);
-  });
 
   // ---------- position ----------
   function anchorLine() {
+    const ta = srcArea();
+    if (ta) return caretLine(ta);
     const a = document.activeElement;
     let n = a && docEl.contains(a) ? a.closest("[data-b]") : null;
     if (!n) {
@@ -385,16 +409,15 @@
     return leaf ? leaf.start : 0;
   }
   function restore(line) {
+    const ta = srcArea();
+    if (ta) { caretToLine(ta, line); return; }
     let best = null;
     for (const l of S.leaves) if (l.start <= line) best = l; else break;
     if (!best) best = S.leaves[0];
     if (!best) { docEl.focus(); return; }
     const e = docEl.querySelector(`[data-b="${best.idx}"]`);
     if (!e) { docEl.focus(); return; }
-    if (!S.editing) { Reader.caretAt(e); return; }
-    if (e.tabIndex < 0 && !e.isContentEditable && !e.hasAttribute("tabindex")) e.tabIndex = -1;
-    e.focus();
-    e.scrollIntoView({ block: "nearest" });
+    Reader.caretAt(e);
   }
 
   docEl.addEventListener("focusin", e => {
@@ -491,35 +514,13 @@
       return out;
     }
 
-    // Edit mode: text of a fragment with line breaks, as readText sees them.
-    function fragText(root) {
-      let out = "";
-      (function walk(n) {
-        for (const c of n.childNodes) {
-          if (c.nodeType === 3) out += c.data;
-          else if (c.nodeName === "BR") out += "\n";
-          else { if (/^(DIV|P)$/.test(c.nodeName) && out && !out.endsWith("\n")) out += "\n"; walk(c); }
-        }
-      })(root);
-      return out;
-    }
     // Edit mode: the caret's source line and column, or null.
     function editPos() {
-      const a = document.activeElement;
-      if (!a || !docEl.contains(a)) return null;
-      const sec = a.closest("section.tbl");
-      if (sec) { const t = S.leaves[+sec.dataset.b]; return t ? { line: t.start, col: 0 } : null; }
-      const blk = a.closest("[data-b]");
-      const leaf = blk && blk.isContentEditable && S.leaves[+blk.dataset.b];
-      if (!leaf) return null;
-      const s = sel();
-      let before = "";
-      if (s.rangeCount && blk.contains(s.focusNode)) {
-        const r = document.createRange(); r.selectNodeContents(blk); r.setEnd(s.focusNode, s.focusOffset);
-        before = fragText(r.cloneContents());
-      }
-      const parts = before.split("\n");
-      return { line: leaf.start + parts.length - 1, col: parts[parts.length - 1].length };
+      const ta = srcArea();
+      if (!ta || document.activeElement !== ta) return null;
+      const off = ta.selectionDirection === "backward" ? ta.selectionStart : ta.selectionEnd;
+      const before = ta.value.slice(0, off).split("\n");
+      return { line: before.length - 1, col: before[before.length - 1].length };
     }
     function editContext() { const p = editPos(); return p ? srcContext(p.line) : []; }
 
@@ -623,7 +624,7 @@
           else if (b.type === "heading") {
             if (key === "h" || key === String(b.level)) out.push({ line: b.start, col: 0, say: `heading level ${b.level}, ${MD.plainOf(b.text)}` });
           }
-          else if (b.type === "table") { if (key === "t") out.push({ line: b.start, col: 0, table: true }); }
+          else if (b.type === "table") { if (key === "t") out.push({ line: b.start, col: 0, say: `table, ${b.header.length} columns, ${b.rows.length} rows` }); }
           else if (b.type === "blockquote") {
             if (key === "q") out.push({ line: b.start, col: 0, say: `block quote, ${lineText(b.start)}` });
             walk(b.children, depth);
@@ -649,31 +650,6 @@
       }
       return out.sort((a, b) => a.line - b.line || a.col - b.col);
     }
-    function leafFor(line) {
-      let best = null;
-      for (const l of S.leaves) { if (l.start <= line) best = l; if (l.start <= line && line < l.end) return l; }
-      return best;
-    }
-    // Puts the caret at a character offset in an editable block (a <br> counts as one).
-    function setCaret(blk, off) {
-      blk.focus({ preventScroll: true });
-      const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-      const r = document.createRange();
-      r.selectNodeContents(blk); r.collapse(true);
-      for (let n = w.nextNode(); n; n = w.nextNode()) {
-        if (n.nodeType === 3) {
-          if (off <= n.length) { r.setStart(n, off); break; }
-          off -= n.length;
-        } else if (n.nodeName === "BR") {
-          if (off === 0) { r.setStartBefore(n); break; }
-          off--;
-          r.setStartAfter(n);
-        }
-      }
-      r.collapse(true);
-      const s = sel(); s.removeAllRanges(); s.addRange(r);
-      (elOf(r.startContainer) || blk).scrollIntoView({ block: "nearest" });
-    }
     function editJump(key, back) {
       const name = QUICK[key][1];
       const cur = editPos() || { line: back ? Infinity : -1, col: 0 };
@@ -683,21 +659,8 @@
       if (back) { for (const t of list) if (t.line < cur.line || (t.line === cur.line && t.col < cur.col)) target = t; }
       else target = list.find(after) || null;
       if (!target) { say(`no ${back ? "previous" : "next"} ${name}`); return; }
-      const leaf = leafFor(target.line);
-      if (!leaf) return;
-      if (leaf.type === "table") {
-        const sec = docEl.querySelector(`section.tbl[data-t="${leaf.k}"]`);
-        if (!sec) return;
-        focusTable(sec, leaf.k);
-        say((sec.querySelector(".tinfo") || sec).textContent);
-      } else {
-        const blk = docEl.querySelector(`[data-b="${leaf.idx}"]`);
-        if (!blk || !blk.isContentEditable) return;
-        let off = target.col;
-        for (let n = leaf.start; n < Math.min(target.line, leaf.end); n++) off += S.lines[n].length + 1;
-        setCaret(blk, off);
-        say(target.say);
-      }
+      caretToLine(srcArea(), target.line, target.col);
+      say(target.say);
       lastCtx = srcContext(target.line);
     }
 
@@ -721,13 +684,15 @@
     window.addEventListener("keydown", e => {
       if (!/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) return;
       const a = document.activeElement;
-      const ok = S.editing
-        ? a && docEl.contains(a) && (a.isContentEditable || a.matches("section.tbl")) && !a.closest("[role=application]")
-        : a === docEl;
-      if (!ok) return;
+      if (S.editing) {
+        // A text area's caret has moved once the key's default action has run.
+        if (a && a.matches("textarea.src") && !e.shiftKey) setTimeout(() => { const parts = contextChange(editContext()); if (parts.length) say(parts.join(", "), true); }, 0);
+        return;
+      }
+      if (a !== docEl) return;
       const line = /Up|Down/.test(e.key) && !(e.ctrlKey && /Arrow/.test(e.key));
       const chars = /^Arrow(Left|Right)$/.test(e.key) && !e.metaKey && !e.ctrlKey;
-      pending = S.editing || line || chars ? { line, fwd: /Right|Down/.test(e.key), ext: e.shiftKey } : null;
+      pending = line || chars ? { line, fwd: /Right|Down/.test(e.key), ext: e.shiftKey } : null;
       clearTimeout(pendingTimer);
       pendingTimer = setTimeout(() => { pending = null; }, 400);
     }, true);
@@ -739,8 +704,7 @@
       if (S.editing) {
         // Option+letter: in a text field plain letters type.
         if (!e.altKey || e.metaKey || e.ctrlKey || !key || !QUICK[key]) return;
-        const a = document.activeElement;
-        if (a && a.closest && a.closest("[role=application]")) return;
+        if (document.activeElement !== srcArea()) return;
         e.preventDefault();
         editJump(key, e.shiftKey);
         return;
@@ -774,7 +738,6 @@
       if (!p) return;
       pending = null;
       const speak = parts => { if (parts.length && !p.ext) say(parts.join(", "), true); };
-      if (S.editing) { speak(contextChange(editContext())); return; }
       if (document.activeElement !== docEl) return;
       const s = sel();
       if (!s.rangeCount || !docEl.contains(s.focusNode)) return;
@@ -827,7 +790,10 @@
     } else if (name === "save") {
       native({ type: "save", text: S.lines.join(S.eol) });
     } else if (name.startsWith("table:")) {
-      setTableView(currentTable(), name.slice(6));
+      const view = name.slice(6);
+      if (!S.editing) setTableView(currentTable(), view);
+      else if (popup) setTableView(popup.k, view);
+      else openTable(view);
     } else if (name.startsWith("default:")) {
       setDefaultView(name.slice(8));
     }

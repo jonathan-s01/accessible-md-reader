@@ -34,3 +34,14 @@ th { background: var(--code); text-align: left; }
 ul.lrow { list-style: none; padding: .4em 0; margin: 0; border-top: 1px solid var(--line); }
 ul.lrow li { padding: .1em 0; }
 .lh { color: var(--muted); }
+
+/* Edit mode: the whole file in one plain text area. */
+#doc textarea.src {
+  display: block; box-sizing: border-box; width: 100%; height: calc(100vh - 6em);
+  font: inherit; font-family: ui-monospace, Menlo, monospace; font-size: .95em; line-height: 1.5;
+  color: inherit; background: transparent; border: 0; outline: none; resize: none;
+  padding: 0; caret-color: #ff2d55; white-space: pre-wrap; overflow: auto;
+}
+#doc dialog.tpop { max-width: min(60em, 92vw); max-height: 85vh; overflow: auto; color: inherit; background: var(--bg, Canvas); border: 1px solid currentColor; border-radius: 6px; padding: 1em 1.5em; }
+#doc dialog.tpop::backdrop { background: rgba(0, 0, 0, .35); }
+#doc dialog.tpop > button { margin-top: 1em; font: inherit; }

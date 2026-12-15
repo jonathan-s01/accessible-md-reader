@@ -24,7 +24,7 @@ Parser tests: `node --test tests/md.test.cjs`
 | Cmd+O | Open |
 | Cmd+E | Editing on or off |
 | Cmd+Shift+M | Show or hide Markdown symbols |
-| Cmd+Option+1 / 2 / 3 | Current table as table / linear / grid |
+| Cmd+Option+1 / 2 / 3 | Current table as table / linear / grid. While editing: open the table under the caret in a pop-up in that view |
 | Cmd+Option+Shift+1 / 2 / 3 | Default view for all tables |
 | Cmd+S | Save (the only way a file is saved) |
 | Cmd+W | Close (asks if there are unsaved changes) |
@@ -50,8 +50,8 @@ The current table is the one that holds keyboard focus. If focus is not in a tab
 
 - Symbols hidden: the normal rendered document.
 - Symbols shown: each block shows its exact source text, including inline markup, but keeps its role (heading level, list, quote). VoiceOver still announces a heading while it reads `## Setup`.
-- Editing: turning editing on also shows symbols. Each block becomes an editable field holding its own source lines. Up and Down move one line at a time, wrapped lines included, and continue into the next or previous block; Left and Right do the same at the ends. A change replaces only that block's lines in the file, so everything else stays byte-for-byte the same. Turning editing off puts symbols back the way they were.
-- Tables while editing: cells can be edited in all three views. Editing a cell rewrites only that table, as a tidy pipe table. Any `|` you type is escaped as `\|`.
+- Editing: the whole file becomes one plain text area holding the Markdown source, with no styling, so it reads and moves like any text field. The caret stays on the same line when you switch editing on or off. Line endings (LF or CRLF) are kept when saving.
+- Tables while editing: tables are plain pipe text in the text area. To edit one as a table, put the caret on any of its lines and press Cmd+Option+1, 2 or 3; it opens in a pop-up in table, linear or grid view, with the same view remembered as in reading. Cells can be edited in all three views. Editing a cell rewrites only that table, as a tidy pipe table, and any `|` you type is escaped as `\|`. Escape or the Close button closes the pop-up and puts the caret back at the table's first line.
 - Linear view: one line per cell. Only the first row has `Header: ` labels; change `LINEAR_LABELS` in `web/app.js` to `"everyRow"` or `"none"`.
 - The app remembers the default table view and the symbols setting. Per-table view choices are remembered for each file and table number.
 - Links open in your browser. Links to other .md files open in MD Reader. Raw HTML in a file is shown as text and is never run.
@@ -69,8 +69,7 @@ The current table is the one that holds keyboard focus. If focus is not in a tab
 
 ## Known limits
 
-- Parsing is markdown-it (CommonMark plus GFM tables and strikethrough). Bare `www.` addresses and bare file names such as `README.md` are not turned into links; `http(s)://` addresses are. Reference definitions (`[id]: url`) are hidden when symbols are off and appear as their own blocks when symbols are on. The source lines are never rewritten unless you edit that block.
-- Edits show their final structure when the view next re-renders (toggling editing or symbols). For example, typing `# ` at the start of a paragraph makes it a heading at that point.
+- Parsing is markdown-it (CommonMark plus GFM tables and strikethrough). Bare `www.` addresses and bare file names such as `README.md` are not turned into links; `http(s)://` addresses are. Reference definitions (`[id]: url`) are hidden when symbols are off and appear as their own blocks when symbols are on. Lines you don't edit are written back unchanged.
 - Table view choices are stored by table number, so adding a table above another one moves the remembered choice.
 
 ## Licence
