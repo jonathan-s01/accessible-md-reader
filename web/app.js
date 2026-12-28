@@ -1,7 +1,7 @@
 /*
  * app.js - MD Reader document view.
  *
- * Source of truth is S.lines (the file's lines). Every rendered leaf block and
+ * Source of truth is S.lines (the file's lines; S.eols has each one's ending). Every rendered leaf block and
  * table knows its line range, so an edit replaces just those lines. Re-rendering
  * (edit or symbol toggles) always reparses S.lines.
  *
@@ -22,7 +22,7 @@
   const LINEAR_LABELS = "firstRow";
 
   const S = {
-    lines: [""], eol: "\n", editing: false, symbols: false, symbolsBeforeEdit: false,
+    loaded: false, lines: [""], eols: [""], eol: "\n", editing: false, symbols: false, symbolsBeforeEdit: false,
     defaultView: "normal", tableViews: {}, filename: "", baseURL: "",
     leaves: [], tables: [], grids: [], lastTable: -1
   };
@@ -173,7 +173,7 @@
   }
 
   function fillCell(e, raw, r, c) {
-    if (S.symbols) e.textContent = raw; else e.innerHTML = inl(raw);
+    if (S.symbols) e.textContent = raw; else e.innerHTML = inl(MD.cellSource(raw));
     e.dataset.cell = r + "," + c;
     if (S.editing) editable(e); else e.tabIndex = -1;
   }
@@ -204,7 +204,7 @@
   }
 
   function buildLinear(t, host) {
-    const label = c => S.symbols ? t.header[c] : MD.plainOf(t.header[c]);
+    const label = c => S.symbols ? t.header[c] : MD.plainOf(MD.cellSource(t.header[c]));
     if (!t.rows.length) {
       const ul = el("ul", { role: "list", class: "lrow", "aria-label": "Header row" });
       t.header.forEach((h, c) => { const li = el("li"); const v = el("span", { class: "cv" }); fillCell(v, h, -1, c); li.appendChild(v); ul.appendChild(li); });
@@ -228,7 +228,7 @@
 
   function buildGrid(t, host) {
     if (!window.AccessibleGrid) { host.textContent = "Accessible Grid failed to load."; return; }
-    const val = v => S.symbols ? v : MD.plainOf(v);
+    const val = v => S.symbols ? v : MD.plainOf(MD.cellSource(v));
     const columns = t.header.map((h, c) => ({
       key: "c" + c, header: val(h) || `Column ${c + 1}`,
       type: S.editing ? "text" : "readonly", editable: S.editing
@@ -302,13 +302,24 @@
   }
 
   // ---------- editing ----------
-  function changed() { native({ type: "changed", text: S.lines.join(S.eol) }); }
+  const fileText = () => MD.joinLines(S.lines, S.eols);
+  function setLines(lines) {
+    S.eols = MD.carryEols(S.lines, S.eols, lines, S.eol);
+    S.lines = lines;
+    if (S.loaded) native({ type: "changed", text: fileText() });
+  }
+  // A grid cell being typed in is only stored when its editor closes; losing focus stores it.
+  function commitOpenCell() {
+    const a = document.activeElement;
+    if (a && a.matches(".agrid-editing input")) a.blur();
+  }
 
   function cellEdited(t, r, c, value) {
     value = value.replace(/\r?\n/g, " ").trim();
     if (r === -1) t.header[c] = value; else if (t.rows[r]) t.rows[r][c] = value; else return;
-    MD.spliceLeaf(S.lines, S.leaves, t, MD.tableToLines(t));
-    changed();
+    const lines = S.lines.slice();
+    MD.spliceLeaf(lines, S.leaves, t, MD.tableToLines(t));
+    setLines(lines);
     Reader.edited();
   }
 
@@ -339,8 +350,7 @@
   docEl.addEventListener("input", e => {
     if (!S.editing) return;
     if (e.target.matches && e.target.matches("textarea.src")) {
-      S.lines = e.target.value.split("\n");
-      changed();
+      setLines(e.target.value.split("\n"));
       Reader.edited();
       return;
     }
@@ -672,8 +682,11 @@
     function openLink(a) {
       const href = a.getAttribute("href");
       if (!href.startsWith("#")) { native({ type: "openLink", url: a.href }); return; }
-      const t = document.getElementById(decodeURIComponent(href.slice(1)));
-      if (t && docEl.contains(t)) { caretAt(t); say(describe(t)); } else say("link target not found");
+      let id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch (_) { /* stray % */ }
+      const h = MD.headingFor(S.leaves, id);
+      const t = h && docEl.querySelector(`[data-b="${h.idx}"]`);
+      if (t) { caretAt(t); say(describe(t)); } else say("link target not found");
     }
 
     // Escape from a table, or Shift+Tab out of it, comes back to its summary line.
@@ -759,21 +772,20 @@
       if (sec && docEl.contains(sec)) setTimeout(() => backToTable(sec), 0);
     });
 
-    return { setup, caretAt, edited };
+    return { setup, caretAt, edited, openLink };
   })();
 
   // ---------- links ----------
   docEl.addEventListener("click", e => {
     const a = e.target.closest && e.target.closest("a[href]");
     if (!a || S.editing) return;
-    const href = a.getAttribute("href");
-    if (href.startsWith("#")) return;
     e.preventDefault();
-    native({ type: "openLink", url: a.href });
+    Reader.openLink(a);
   });
 
   // ---------- commands ----------
   function command(name) {
+    commitOpenCell();
     if (name === "toggleEdit") {
       const line = anchorLine();
       if (!S.editing) { S.symbolsBeforeEdit = S.symbols; S.symbols = true; S.editing = true; }
@@ -788,7 +800,7 @@
       render(line);
       announce(S.symbols ? "Symbols shown." : "Symbols hidden.");
     } else if (name === "save") {
-      native({ type: "save", text: S.lines.join(S.eol) });
+      if (S.loaded) native({ type: "save", text: fileText() });
     } else if (name.startsWith("table:")) {
       const view = name.slice(6);
       if (!S.editing) setTableView(currentTable(), view);
@@ -803,6 +815,7 @@
     if (!e.metaKey || e.ctrlKey) return;
     let cmd = null;
     const c = e.code;
+    if (c === "KeyW" || c === "KeyQ") commitOpenCell(); // the app handles these keys
     if (!e.altKey && !e.shiftKey && c === "KeyE") cmd = "toggleEdit";
     else if (!e.altKey && e.shiftKey && c === "KeyM") cmd = "toggleSymbols";
     else if (!e.altKey && !e.shiftKey && c === "KeyS") cmd = "save";
@@ -816,10 +829,11 @@
   // ---------- init ----------
   function init(o) {
     const p = MD.parse(o.text || "");
-    S.lines = p.lines; S.eol = p.eol;
+    S.lines = p.lines; S.eols = p.eols; S.eol = p.eol; S.loaded = true;
     S.filename = o.filename || "";
     S.baseURL = o.baseURL || "";
-    S.symbols = !!o.symbols;
+    S.symbolsBeforeEdit = !!o.symbols;
+    S.symbols = S.editing || !!o.symbols; // editing (Revert to Saved keeps it on) always shows symbols
     if (VIEWS.includes(o.defaultView)) S.defaultView = o.defaultView;
     S.tableViews = {};
     if (o.tableViews) for (const k in o.tableViews) if (VIEWS.includes(o.tableViews[k])) S.tableViews[k] = o.tableViews[k];
@@ -828,6 +842,6 @@
     render(0);
   }
 
-  window.App = { init, command, getText: () => S.lines.join(S.eol), state: () => ({ editing: S.editing, symbols: S.symbols, defaultView: S.defaultView }) };
+  window.App = { init, command, commitOpenCell, getText: fileText, state: () => ({ editing: S.editing, symbols: S.symbols, defaultView: S.defaultView }) };
   native({ type: "ready" });
 })();

@@ -194,3 +194,41 @@ test("CRLF file round-trips after an edit", () => {
 test("single newlines inside a paragraph render as line breaks", () => {
   assert.strictEqual(MD.inline("Ann Lee\nBo Chen\nCy Diaz"), "Ann Lee<br>\nBo Chen<br>\nCy Diaz");
 });
+
+const tableOf = p => MD.leaves(p.blocks).find(b => b.type === "table");
+
+test("each unchanged line keeps its own ending", () => {
+  const src = "a\nb\r\nc\n\rd";
+  const p = MD.parse(src);
+  assert.deepStrictEqual(p.lines, ["a", "b", "c", "", "d"]);
+  assert.strictEqual(p.eol, "\n");
+  assert.strictEqual(MD.joinLines(p.lines, p.eols), src);
+  const edit = lines => MD.joinLines(lines, MD.carryEols(p.lines, p.eols, lines, p.eol));
+  assert.strictEqual(edit(["a", "b", "C", "", "d"]), "a\nb\r\nC\n\rd");
+  assert.strictEqual(edit(["a", "b", "new", "c", "", "d"]), "a\nb\r\nnew\nc\n\rd");
+  assert.strictEqual(edit(["a", "c", "", "d"]), "a\nc\n\rd");
+  assert.strictEqual(edit(["a", "b", "c", "", "d", ""]), "a\nb\r\nc\n\rd\n");
+  assert.strictEqual(edit([""]), "");
+});
+
+test("table write-back keeps cells after a stray backtick and cells past the last column", () => {
+  const t = tableOf(MD.parse("| a` | b` |\n|---|---|\n| don`t | x |\n| 1 | 2 | 3 |\n"));
+  assert.deepStrictEqual(t.header, ["a`", "b`"]);
+  assert.deepStrictEqual(t.rows, [["don`t", "x"], ["1", "2"]]);
+  assert.deepStrictEqual(MD.tableToLines(t).slice(2), ["| don`t | x |", "| 1 | 2 | 3 |"]);
+});
+
+test("an escaped pipe in table code shows without its backslash", () => {
+  assert.strictEqual(MD.inline(MD.cellSource("`a\\|b`")), "<code>a|b</code>");
+});
+
+test("ordered list can start at 0", () => {
+  assert.strictEqual(MD.parse("0. x\n1. y\n").blocks[0].startNum, 0);
+});
+
+test("#fragment links find their heading", () => {
+  const lv = MD.leaves(MD.parse("# My *Big* Section!\n\n## Usage\n\n## Usage\n").blocks);
+  assert.strictEqual(MD.headingFor(lv, "my-big-section").start, 0);
+  assert.strictEqual(MD.headingFor(lv, "usage-1").start, 4);
+  assert.strictEqual(MD.headingFor(lv, "nope"), null);
+});

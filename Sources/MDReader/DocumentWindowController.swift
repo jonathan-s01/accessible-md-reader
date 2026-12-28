@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 
 /// One window per document: a WKWebView running web/index.html.
 /// All document behaviour lives in web/app.js; this class bridges menus,
@@ -113,12 +114,38 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKSc
     }
 
     private func open(_ url: URL) {
-        let ext = url.pathExtension.lowercased()
-        if url.isFileURL, ["md", "markdown", "mdown", "mkd"].contains(ext) {
-            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
-        } else {
+        guard url.isFileURL else {
             NSWorkspace.shared.open(url)
+            return
         }
+        let file = URL(fileURLWithPath: url.path) // drops any #section
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            announce("File not found: \(file.lastPathComponent)")
+            return
+        }
+        if ["md", "markdown", "mdown", "mkd"].contains(file.pathExtension.lowercased()) {
+            NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { _, _, error in
+                if let error { NSDocumentController.shared.presentError(error) }
+            }
+        } else if Self.isSafeToOpen(file) {
+            NSWorkspace.shared.open(file)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
+    }
+
+    /// A link in a document must not start an app or script: only folders and content (text, images, PDF, office files) open.
+    static func isSafeToOpen(_ file: URL) -> Bool {
+        let target = file.resolvingSymlinksInPath()
+        guard let v = try? target.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey, .isPackageKey]) else { return false }
+        if v.isDirectory == true && v.isPackage != true { return true }
+        guard let type = v.contentType else { return false }
+        return type.conforms(to: .content) && !type.conforms(to: .script) && !type.conforms(to: .executable)
+    }
+
+    /// Stores a grid cell that is being typed in. Its "changed" message arrives before `done` runs.
+    func commitOpenCell(then done: @escaping () -> Void) {
+        webView.evaluateJavaScript("App.commitOpenCell();") { _, _ in done() }
     }
 
     /// Queued announcements wait for the screen reader to finish what it is saying (heading levels after a line).
