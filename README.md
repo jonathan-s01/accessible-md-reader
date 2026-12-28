@@ -54,7 +54,7 @@ The current table is the one that holds keyboard focus. If focus is not in a tab
 - Tables while editing: tables are plain pipe text in the text area. To edit one as a table, put the caret on any of its lines and press Cmd+Option+1, 2 or 3; it opens in a pop-up in table, linear or grid view, with the same view remembered as in reading. Cells can be edited in all three views. Editing a cell rewrites only that table, as a tidy pipe table, and any `|` you type is escaped as `\|`. Escape or the Close button closes the pop-up and puts the caret back at the table's first line.
 - Linear view: one line per cell. Only the first row has `Header: ` labels; change `LINEAR_LABELS` in `web/app.js` to `"everyRow"` or `"none"`.
 - The app remembers the default table view and the symbols setting. Per-table view choices are remembered for each file and table number.
-- Links open in your browser. Links to other .md files open in MD Reader. Raw HTML in a file is shown as text and is never run.
+- Links open in your browser. Links to other .md files open in MD Reader. Links to local documents, images and folders open in their usual app; anything else local, such as an app or script, is only shown in Finder. `#section` links go to that heading. Raw HTML in a file is shown as text and is never run.
 
 ## Files
 

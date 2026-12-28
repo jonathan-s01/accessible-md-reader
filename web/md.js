@@ -55,13 +55,50 @@
     delim: /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
   };
 
+  // Lines, the ending of each one (the last has ""), and the most common ending.
+  // A lone CR ends a line too, as it does for markdown-it and a text area.
   function splitLines(text) {
-    const eol = /\r\n/.test(text) ? "\r\n" : "\n";
-    return { lines: text.split(/\r?\n/), eol };
+    const parts = text.split(/(\r\n|\n|\r)/);
+    const lines = [], eols = [], count = { "\n": 0, "\r\n": 0, "\r": 0 };
+    for (let i = 0; i < parts.length; i += 2) {
+      const e = parts[i + 1] || "";
+      lines.push(parts[i]); eols.push(e);
+      if (e) count[e]++;
+    }
+    const eol = Object.keys(count).reduce((a, b) => count[b] > count[a] ? b : a);
+    return { lines, eols, eol };
+  }
+
+  function joinLines(lines, eols) {
+    let s = "";
+    for (let i = 0; i < lines.length; i++) s += lines[i] + eols[i];
+    return s;
+  }
+
+  // Line endings after an edit: unchanged lines keep theirs, new ones get `eol`.
+  function carryEols(oldLines, oldEols, newLines, eol) {
+    const a = oldLines.length, b = newLines.length, min = Math.min(a, b);
+    let head = 0, tail = 0;
+    while (head < min && oldLines[head] === newLines[head]) head++;
+    while (tail < min - head && oldLines[a - 1 - tail] === newLines[b - 1 - tail]) tail++;
+    const out = newLines.map((_, i) => {
+      const from = i < head || a === b ? i : i >= b - tail ? i - b + a : -1;
+      return (from >= 0 && oldEols[from]) || eol;
+    });
+    out[b - 1] = "";
+    return out;
   }
 
   // Split a table row on unescaped pipes. Returns raw cell sources (escapes kept).
-  function splitRow(line) {
+  // A pipe inside `code` also splits, as in GFM, unless that gives more than `cols` cells.
+  function splitRow(line, cols) {
+    const plain = splitCells(line, false);
+    if (!cols || plain.length <= cols) return plain;
+    const aware = splitCells(line, true);
+    return aware.length >= cols ? aware : plain;
+  }
+
+  function splitCells(line, codeAware) {
     let s = line.trim();
     if (s.startsWith("|")) s = s.slice(1);
     if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
@@ -70,7 +107,7 @@
     for (let i = 0; i < s.length; i++) {
       const ch = s[i];
       if (ch === "\\" && s[i + 1] === "|") { cur += "\\|"; i++; continue; }
-      if (ch === "`") inCode = inCode ? 0 : 1;
+      if (codeAware && ch === "`") inCode = inCode ? 0 : 1;
       if (ch === "|" && !inCode) { cells.push(cur.trim()); cur = ""; continue; }
       cur += ch;
     }
@@ -90,12 +127,11 @@
   let docEnv = {};
 
   function parse(text) {
-    const { lines, eol } = splitLines(text);
+    const { lines, eols, eol } = splitLines(text);
     const env = {};
-    // markdown-it also splits on a lone CR; our line numbers do not.
-    const tokens = blockMd.parse(lines.join("\n").replace(/\r/g, " "), env);
+    const tokens = blockMd.parse(lines.join("\n"), env);
     docEnv = env;
-    return { lines, eol, blocks: buildBlocks(tokens, lines) };
+    return { lines, eols, eol, blocks: buildBlocks(tokens, lines) };
   }
 
   function buildBlocks(tokens, lines) {
@@ -113,18 +149,19 @@
       // The delimiter row never carries a list marker, so it gives the prefix for every row.
       const prefix = /^(?:[ \t]*>)*[ \t]*/.exec(delim)[0];
       const firstPrefix = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)*[ \t]*/.exec(first)[0];
-      const header = splitRow(first.slice(firstPrefix.length));
       const align = parseAlign(delim.slice(prefix.length));
+      const header = splitRow(first.slice(firstPrefix.length), align.length);
       while (align.length < header.length) align.push("");
       align.length = header.length;
-      const rows = [];
+      const rows = [], extras = []; // extras: cells past the last column, never shown but written back
       for (let n = start + 2; n < end; n++) {
-        const r = splitRow(lines[n].replace(/^(?:[ \t]*>)*/, ""));
+        const r = splitRow(lines[n].replace(/^(?:[ \t]*>)*/, ""), header.length);
+        extras.push(r.slice(header.length));
         while (r.length < header.length) r.push("");
         r.length = header.length;
         rows.push(r);
       }
-      const node = leaf("table", [start, end], { header, align, rows, prefix });
+      const node = leaf("table", [start, end], { header, align, rows, extras, prefix });
       if (firstPrefix !== prefix) node.firstPrefix = firstPrefix;
       return node;
     }
@@ -133,9 +170,9 @@
       const ordered = open.type === "ordered_list_open";
       const levelOfParagraphs = open.level + 2;
       const from = i;
-      const startAttr = ordered && open.attrGet("start");
+      const startAttr = ordered ? open.attrGet("start") : null; // 0 is a valid start
       const list = {
-        type: "list", ordered, startNum: ordered ? (startAttr ? parseInt(startAttr, 10) : 1) : null,
+        type: "list", ordered, startNum: ordered ? (startAttr != null ? parseInt(startAttr, 10) : 1) : null,
         loose: false, items: [], start: open.map[0], end: open.map[0]
       };
       i++;
@@ -280,6 +317,23 @@
     return toks.length ? textOf(toks[0].children || []) : "";
   }
 
+  // Inline source of a table cell: \| is a plain pipe, even inside code.
+  function cellSource(raw) { return String(raw).replace(/\\\|/g, "|"); }
+
+  // The heading a "#fragment" link points to, by GitHub's naming rule.
+  function headingFor(allLeaves, id) {
+    const seen = new Set();
+    for (const h of allLeaves) {
+      if (h.type !== "heading") continue;
+      const base = plainOf(h.text).trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "").replace(/ /g, "-");
+      let slug = base;
+      for (let n = 1; seen.has(slug); n++) slug = `${base}-${n}`;
+      seen.add(slug);
+      if (slug === id.toLowerCase()) return h;
+    }
+    return null;
+  }
+
   // ---------- writing back ----------
   // Escape bare pipes typed into a table cell; keep existing \| escapes.
   function escapeCell(v) {
@@ -291,7 +345,7 @@
     const p = node.prefix || "";
     const row = (cells, pre) => pre + "| " + cells.map(escapeCell).join(" | ") + " |";
     const delim = p + "| " + node.align.map(a => a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---").join(" | ") + " |";
-    return [row(node.header, node.firstPrefix != null ? node.firstPrefix : p), delim].concat(node.rows.map(r => row(r, p)));
+    return [row(node.header, node.firstPrefix != null ? node.firstPrefix : p), delim].concat(node.rows.map((r, i) => row(r.concat((node.extras && node.extras[i]) || []), p)));
   }
 
   // Replace a leaf's source lines; shifts later leaves. Returns line delta.
@@ -305,7 +359,7 @@
     return delta;
   }
 
-  const api = { parse, leaves, inline, plainOf, splitRow, tableToLines, spliceLeaf, escapeCell, esc };
+  const api = { parse, joinLines, carryEols, cellSource, headingFor, leaves, inline, plainOf, splitRow, tableToLines, spliceLeaf, escapeCell, esc };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.MD = api;
 })(typeof window !== "undefined" ? window : globalThis);
